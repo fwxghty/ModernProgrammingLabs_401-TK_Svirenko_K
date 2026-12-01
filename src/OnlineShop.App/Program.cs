@@ -1,154 +1,123 @@
 ﻿using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using OnlineShop.Domain.Entities;
-using OnlineShop.Domain.Exceptions;
-using OnlineShop.Domain.Interfaces;
 using OnlineShop.Domain.Payments;
 using OnlineShop.Domain.Services;
 using OnlineShop.Domain.ValueObjects;
 
 Console.OutputEncoding = Encoding.UTF8;
 
-// Допоміжний клас платіжного методу, що імітує збій банку
-var failingPayment = new FailingPaymentMethod();
-var validPayment = new CardPayment("4149499100008421");
+// 1. Зчитування конфігурації з appsettings.json
+string configPath = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+var configuration = new ConfigurationBuilder()
+    .AddJsonFile(configPath, optional: false, reloadOnChange: false)
+    .Build();
 
-Action<string> logger = msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] {msg}");
-var orderService = new OrderProcessingService(logger);
+string relativeFilePath = configuration["Storage:FilePath"]
+    ?? throw new InvalidOperationException("Параметр 'Storage:FilePath' не налаштовано в appsettings.json.");
 
-bool orderPaidEventFired = false;
-orderService.OrderPaid += (_, order) =>
+bool writeIndented = bool.TryParse(configuration["Storage:WriteIndented"], out bool parsedIndented)
+    ? parsedIndented
+    : true;
+
+string reportFilePath = Path.Combine(AppContext.BaseDirectory, relativeFilePath);
+
+// 2. Підготовка тестових даних (6 замовлень)
+var customers = new[]
 {
-    orderPaidEventFired = true;
-    Console.WriteLine($"[EVENT OrderPaid] Подія спрацювала для замовлення #{order.Id.ToString()[..8]}!");
-};
-
-var customer = new Customer
-{
-    Name = "Свіренко Кирило Євгенович",
-    Email = "k.svirenko@nupp.edu.ua",
-    Address = new Address("Полтава", "Соборності", "42", "36000"),
-    PhoneNumber = "+380501112233"
+    new Customer { Name = "Свіренко Кирило", Email = "k.svirenko@nupp.edu.ua", Address = new Address("Полтава", "Соборності", "42", "36000") },
+    new Customer { Name = "Коваленко Олександр", Email = "o.kovalenko@gmail.com", Address = new Address("Київ", "Хрещатик", "10", "01001") },
+    new Customer { Name = "Мельник Ірина", Email = "i.melnyk@ukr.net", Address = new Address("Львів", "Свободи", "15", "79000") }
 };
 
 var laptop = new Product("Ноутбук ASUS Vivobook S 15 OLED", 34999.00m);
 var mouse = new Product("Миша Logitech G Pro X Superlight 2", 5499.00m);
+var headset = new Product("Гарнітура Razer BlackShark V2 X", 1899.00m);
+var monitor = new Product("Монітор 27\" 2K 180Hz IPS", 11499.00m);
 
-// --- 1. Коректна операція + використання int.TryParse для числового введення ---
-Console.WriteLine("=== 1. Коректна операція та TryParse ===");
-var order = new Order(customer);
-order.AddItem(laptop, 1);
+var cardPayment = new CardPayment("4149499100008421");
+var orders = new List<Order>();
 
-Console.Write("Введіть кількість мишок для додавання до замовлення (наприклад, 2): ");
-string? input = Console.ReadLine();
+var o1 = new Order(customers[0]); o1.AddItem(laptop, 1); o1.AddItem(mouse, 1); o1.Pay(cardPayment);
+var o2 = new Order(customers[1]); o2.AddItem(monitor, 2); o2.Pay(cardPayment);
+var o3 = new Order(customers[2]); o3.AddItem(headset, 3);
+var o4 = new Order(customers[0]); o4.AddItem(mouse, 2); o4.Pay(cardPayment);
+var o5 = new Order(customers[1]); o5.AddItem(laptop, 1); o5.Cancel();
+var o6 = new Order(customers[2]); o6.AddItem(monitor, 1); o6.AddItem(headset, 1); o6.Pay(cardPayment);
 
-if (int.TryParse(input, out int parsedQuantity))
-{
-    try
-    {
-        order.AddItem(mouse, parsedQuantity);
-        Console.WriteLine($"Успішно додано {parsedQuantity} шт. товару '{mouse.Name}'.");
-    }
-    catch (Exception ex) when (ex is ArgumentOutOfRangeException or DomainRuleViolationException)
-    {
-        Console.WriteLine($"Помилка валідації: {ex.Message}");
-    }
-}
-else
-{
-    Console.WriteLine("Некоректний формат числа (TryParse повернув false). Додано 1 шт. за замовчуванням.");
-    order.AddItem(mouse, 1);
-}
+orders.AddRange([o1, o2, o3, o4, o5, o6]);
 
-Console.WriteLine($"Order status: {order.Status} | Order items count: {order.Items.Count} | Total: {order.TotalAmount:F2} грн\n");
+var reportService = new JsonReportService();
 
-// --- 2. Некоректна операція №1: створення товару з некоректними даними (ArgumentException / ArgumentOutOfRangeException) ---
-Console.WriteLine("=== 2. Некоректна операція #1: Валідація Product ===");
+// 3. Експорт у JSON-файл
+Console.WriteLine("=== 1. Експорт звіту про замовлення у JSON ===");
+Console.WriteLine($"Шлях збереження (з конфігурації): {reportFilePath}");
+Console.WriteLine($"Форматування WriteIndented: {writeIndented}\n");
+
 try
 {
-    Console.WriteLine("Operation: new Product(\"\", -500)");
-    var invalidProduct = new Product("", -500m);
+    await reportService.ExportOrdersAsync(orders, reportFilePath, writeIndented);
+    Console.WriteLine("Звіт успішно збережено у JSON-файл!\n");
 }
-catch (ArgumentException ex)
+catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
 {
-    Console.WriteLine($"Error ({ex.GetType().Name}): {ex.Message}\n");
+    Console.WriteLine($"Помилка запису файлу: {ex.Message}");
+    return;
 }
 
-// --- 3. Некоректна операція №2: додавання від'ємної кількості товару (ArgumentOutOfRangeException) ---
-Console.WriteLine("=== 3. Некоректна операція #2: AddItem(quantity = -2) ===");
+// 4. Читання та десеріалізація JSON-файлу
+Console.WriteLine("=== 2. Зчитування та десеріалізація звіту з JSON ===");
 try
 {
-    Console.WriteLine("Operation: order.AddItem(mouse, -2)");
-    order.AddItem(mouse, -2);
+    var restoredReports = await reportService.ImportReportsAsync(reportFilePath);
+
+    foreach (var r in restoredReports)
+    {
+        Console.WriteLine($"Замовлення #{r.OrderId.ToString()[..8]} | Клієнт: {r.CustomerName,-20} | " +
+                          $"Позицій: {r.ItemsCount} | Статус: {r.Status,-9} | Сума: {r.Total:F2} грн");
+    }
+
+    int totalOrdersCount = restoredReports.Count;
+    decimal totalReportSum = restoredReports.Sum(r => r.Total);
+
+    Console.WriteLine(new string('-', 85));
+    Console.WriteLine($"Підсумок зі звіту -> Кількість замовлень: {totalOrdersCount} | Загальна сума: {totalReportSum:F2} грн\n");
 }
-catch (ArgumentOutOfRangeException ex)
+catch (Exception ex) when (ex is FileNotFoundException or JsonException or IOException)
 {
-    Console.WriteLine($"Error ({ex.GetType().Name}): {ex.Message}");
+    Console.WriteLine($"Помилка читання звіту: {ex.Message}");
+}
+
+// 5. Обробка помилок: відсутній файл та некоректний JSON
+Console.WriteLine("=== 3. Перевірка обробки помилок файлів та JSON ===");
+
+// А) Відсутній файл
+string missingFilePath = Path.Combine(AppContext.BaseDirectory, "data", "non-existent-report.json");
+try
+{
+    Console.WriteLine("Спроба прочитати відсутній файл...");
+    await reportService.ImportReportsAsync(missingFilePath);
+}
+catch (FileNotFoundException ex)
+{
+    Console.WriteLine($"[Очікувана помилка FileNotFoundException]: {ex.Message}\n");
+}
+
+// Б) Пошкоджений JSON
+string corruptedFilePath = Path.Combine(AppContext.BaseDirectory, "data", "corrupted.json");
+try
+{
+    Console.WriteLine("Спроба прочитати пошкоджений JSON-файл...");
+    await File.WriteAllTextAsync(corruptedFilePath, "{ invalid_json: [123, ");
+    await reportService.ImportReportsAsync(corruptedFilePath);
+}
+catch (JsonException ex)
+{
+    Console.WriteLine($"[Очікувана помилка JsonException]: {ex.Message}");
 }
 finally
 {
-    Console.WriteLine($"State check -> Order status: {order.Status}, Order items count: {order.Items.Count}\n");
-}
-
-// --- 4. Некоректна операція №3: порушення бізнес-правила ліміту замовлення (DomainRuleViolationException) ---
-Console.WriteLine("=== 4. Некоректна операція #3: Перевищення ліміту суми замовлення ===");
-try
-{
-    Console.WriteLine("Operation: order.AddItem(laptop, 5)");
-    order.AddItem(laptop, 5);
-}
-catch (DomainRuleViolationException ex)
-{
-    Console.WriteLine($"Error ({ex.GetType().Name} [{ex.RuleCode}]): {ex.Message}");
-}
-finally
-{
-    Console.WriteLine($"State check -> Order status: {order.Status}, Order items count: {order.Items.Count}, Total: {order.TotalAmount:F2} грн\n");
-}
-
-// --- 5. Перевірка невдалої оплати: стан не змінюється, подія OrderPaid НЕ виникає ---
-Console.WriteLine("=== 5. Перевірка невдалої оплати та події OrderPaid ===");
-try
-{
-    Console.WriteLine("Operation: orderService.ProcessPayment(order, failingPayment)");
-    orderService.ProcessPayment(order, failingPayment);
-}
-catch (InvalidOperationException ex)
-{
-    Console.WriteLine($"Error ({ex.GetType().Name}): {ex.Message}");
-}
-Console.WriteLine($"State check -> Order status: {order.Status} | OrderPaid event fired: {orderPaidEventFired}\n");
-
-// --- 6. Успішна оплата та спроба змінити/повторно оплатити вже оплачене замовлення (InvalidOperationException) ---
-Console.WriteLine("=== 6. Успішна оплата та захист стану оплаченого замовлення ===");
-orderService.ProcessPayment(order, validPayment);
-Console.WriteLine($"State check -> Order status: {order.Status} | OrderPaid event fired: {orderPaidEventFired}");
-
-try
-{
-    Console.WriteLine("Operation: order.AddItem(mouse, 1) після оплати");
-    order.AddItem(mouse, 1);
-}
-catch (InvalidOperationException ex)
-{
-    Console.WriteLine($"Error ({ex.GetType().Name}): {ex.Message}");
-}
-
-try
-{
-    Console.WriteLine("Operation: order.Pay(validPayment) повторно");
-    order.Pay(validPayment);
-}
-catch (InvalidOperationException ex)
-{
-    Console.WriteLine($"Error ({ex.GetType().Name}): {ex.Message}");
-}
-
-// Допоміжна реалізація платіжного методу з помилкою
-file class FailingPaymentMethod : IPaymentMethod
-{
-    public string MethodName => "Failing Payment Gateway";
-    public void Pay(decimal amount)
-    {
-        throw new InvalidOperationException("Платіжний шлюз відхилив транзакцію: недостатньо коштів на рахунку.");
-    }
+    if (File.Exists(corruptedFilePath))
+        File.Delete(corruptedFilePath);
 }
