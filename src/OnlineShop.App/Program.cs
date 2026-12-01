@@ -1,77 +1,97 @@
 ﻿using System.Text;
+using OnlineShop.App;
 using OnlineShop.Domain.Entities;
-using OnlineShop.Domain.Interfaces;
-using OnlineShop.Domain.Payments;
-using OnlineShop.Domain.ValueObjects;
+using OnlineShop.Domain.Repositories;
 
 Console.OutputEncoding = Encoding.UTF8;
 
-// 1. Створення Value Object (Address) та перевірка value equality
-var address = new Address("Полтава", "Соборності", "42", "36000");
-var sameAddress = new Address("Полтава", "Соборності", "42", "36000");
-Console.WriteLine($"Перевірка Value Equality для Address: {address == sameAddress}\n");
+var customerRepo = new InMemoryRepository<Customer>();
+var productRepo = new InMemoryRepository<Product>();
+var orderRepo = new InMemoryRepository<Order>();
 
-// 2. Створення клієнта (з required, init та nullable PhoneNumber) та товарів
-var customer = new Customer
+TestDataSeeder.Seed(customerRepo, productRepo, orderRepo);
+
+var orders = orderRepo.GetAll();
+var customers = customerRepo.GetAll();
+
+Console.WriteLine($"Всього клієнтів: {customers.Count} | Всього замовлень: {orders.Count}\n");
+
+// 1. Усі orders з Total > 1000
+var ordersOver1000 = orders
+    .Where(o => o.TotalAmount > 1000m)
+    .ToList();
+Console.WriteLine($"1. Замовлень із сумою > 1000 грн: {ordersOver1000.Count}");
+
+// 2. Топ-5 найдорожчих orders
+var top5Orders = orders
+    .OrderByDescending(o => o.TotalAmount)
+    .Take(5)
+    .ToList();
+Console.WriteLine("\n2. Топ-5 найдорожчих замовлень:");
+foreach (var o in top5Orders)
+    Console.WriteLine($"   #{o.Id.ToString()[..8]} — {o.TotalAmount:F2} грн (Клієнт: {o.Customer.Name})");
+
+// 3. Загальна сума продажів
+var totalSales = orders.Sum(o => o.TotalAmount);
+Console.WriteLine($"\n3. Загальна сума продажів: {totalSales:F2} грн");
+
+// 4. Середня вартість order
+var averageOrderValue = orders.Average(o => o.TotalAmount);
+Console.WriteLine($"4. Середня вартість замовлення: {averageOrderValue:F2} грн");
+
+// 5. Кількість orders кожного customer через GroupBy
+var ordersPerCustomer = orders
+    .GroupBy(o => o.Customer)
+    .Select(g => new { CustomerName = g.Key.Name, OrdersCount = g.Count() })
+    .ToList();
+Console.WriteLine("\n5. Кількість замовлень кожного клієнта:");
+foreach (var item in ordersPerCustomer)
+    Console.WriteLine($"   {item.CustomerName}: {item.OrdersCount} зам.");
+
+// 6. Усі products з усіх orders через SelectMany
+var allOrderedProducts = orders
+    .SelectMany(o => o.Items)
+    .Select(i => i.Product)
+    .Distinct()
+    .ToList();
+Console.WriteLine($"\n6. Унікальних товарів у всіх замовленнях (SelectMany): {allOrderedProducts.Count}");
+foreach (var p in allOrderedProducts)
+    Console.WriteLine($"   - {p.Name}");
+
+// 7. Топ-3 products за проданою quantity
+var top3ProductsByQty = orders
+    .SelectMany(o => o.Items)
+    .GroupBy(i => i.Product.Name)
+    .Select(g => new { ProductName = g.Key, TotalQuantity = g.Sum(i => i.Quantity) })
+    .OrderByDescending(x => x.TotalQuantity)
+    .Take(3)
+    .ToList();
+Console.WriteLine("\n7. Топ-3 товари за проданою кількістю:");
+foreach (var item in top3ProductsByQty)
+    Console.WriteLine($"   {item.ProductName} — {item.TotalQuantity} шт.");
+
+// 8. Customers, які витратили більше 5000
+var bigSpenders = orders
+    .GroupBy(o => o.Customer)
+    .Where(g => g.Sum(o => o.TotalAmount) > 5000m)
+    .Select(g => new { g.Key.Name, TotalSpent = g.Sum(o => o.TotalAmount) })
+    .ToList();
+Console.WriteLine("\n8. Клієнти, які витратили більше 5000 грн:");
+foreach (var c in bigSpenders)
+    Console.WriteLine($"   {c.Name}: {c.TotalSpent:F2} грн");
+
+// 9. Перевірити через Any, чи існує order > 10000
+bool hasOrderOver10000 = orders.Any(o => o.TotalAmount > 10000m);
+Console.WriteLine($"\n9. Чи існує замовлення > 10000 грн: {hasOrderOver10000}");
+
+// 10. Створити Dictionary<Guid, decimal> із загальними витратами customer
+Dictionary<Guid, decimal> customerSpendingDict = orders
+    .GroupBy(o => o.Customer.Id)
+    .ToDictionary(g => g.Key, g => g.Sum(o => o.TotalAmount));
+
+Console.WriteLine("\n10. Словник витрат (CustomerId -> TotalSpent):");
+foreach (var kvp in customerSpendingDict)
 {
-    Name = "Свіренко Кирило Євгенович",
-    Email = "k.svirenko@nupp.edu.ua",
-    Address = address,
-    PhoneNumber = null // Nullable reference type
-};
-
-var laptop = new Product("Ноутбук ASUS Vivobook S 15 OLED", 34999.00m);
-var mouse = new Product("Миша Logitech G Pro X Superlight 2", 5499.00m);
-var headset = new Product("Гарнітура Razer BlackShark V2 X", 1500.00m);
-
-// 3. Формування першого замовлення та додавання позицій
-var order1 = new Order(customer);
-order1.AddItem(laptop, 1);
-order1.AddItem(mouse, 1);
-order1.AddItem(headset, 2);
-order1.RemoveItem(headset.Id);
-
-Console.WriteLine($"Замовлення #{order1.Id.ToString()[..8]} | Клієнт: {order1.Customer.Name}");
-Console.WriteLine($"Адреса доставки: {order1.Customer.Address.City}, вул. {order1.Customer.Address.Street}, {order1.Customer.Address.Building} ({order1.Customer.Address.PostalCode})");
-Console.WriteLine($"Телефон клієнта: {order1.Customer.PhoneNumber ?? "Не вказано"}");
-Console.WriteLine($"Кількість позицій: {order1.Items.Count} | Сума до сплати: {order1.TotalAmount:F2} грн");
-Console.WriteLine($"Категорія замовлення: {order1.GetOrderCategory()} | Доставка до оплати: {order1.GetDeliveryOption()}");
-
-// 4. Оплата замовлення #1 карткою та перевірка Pattern Matching (Paid + TotalAmount >= 2000 -> Free Delivery)
-IPaymentMethod paymentMethod = new CardPayment("4149499100008421");
-order1.Pay(paymentMethod);
-Console.WriteLine($"Статус #1: {order1.GetStatusDescription()}");
-Console.WriteLine($"Умови доставки після оплати: {order1.GetDeliveryOption()}\n");
-
-// 5. Формування другого замовлення (сума < 2000 грн) та оплата переказом
-var order2 = new Order(customer);
-order2.AddItem(headset, 1);
-
-paymentMethod = new BankTransferPayment("UA213223130000026007233566001");
-order2.Pay(paymentMethod);
-Console.WriteLine($"Замовлення #{order2.Id.ToString()[..8]} | Сума: {order2.TotalAmount:F2} грн | Категорія: {order2.GetOrderCategory()}");
-Console.WriteLine($"Статус #2: {order2.GetStatusDescription()} | Доставка: {order2.GetDeliveryOption()}\n");
-
-// 6. Перевірка захисту інваріантів
-Console.WriteLine("--- Перевірка захисту інваріантів ---");
-try
-{
-    order1.Pay(paymentMethod);
-}
-catch (InvalidOperationException ex)
-{
-    Console.WriteLine($"[Очікувана помилка]: {ex.Message}");
-}
-
-try
-{
-    var cancelledOrder = new Order(customer);
-    cancelledOrder.AddItem(mouse, 1);
-    cancelledOrder.Cancel();
-    Console.WriteLine($"Статус скасованого замовлення: {cancelledOrder.GetStatusDescription()}");
-    cancelledOrder.Pay(paymentMethod);
-}
-catch (InvalidOperationException ex)
-{
-    Console.WriteLine($"[Очікувана помилка]: {ex.Message}");
+    var name = customers.First(c => c.Id == kvp.Key).Name;
+    Console.WriteLine($"   {kvp.Key.ToString()[..8]}... ({name}) -> {kvp.Value:F2} грн");
 }
