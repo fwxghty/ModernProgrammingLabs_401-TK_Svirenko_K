@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "OnlineShop.Domain": {
+      "commandName": "Project"
+    },
+    "Профиль 1": {
+      "commandName": "Executable"
+    }
+  }
+}
