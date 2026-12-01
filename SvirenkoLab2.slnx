@@ -3,4 +3,7 @@
     <Project Path="src/OnlineShop.App/OnlineShop.App.csproj" />
     <Project Path="src/OnlineShop.Domain/OnlineShop.Domain.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/OnlineShop.Tests/OnlineShop.Tests.csproj" />
+  </Folder>
 </Solution>
