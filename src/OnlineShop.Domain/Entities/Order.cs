@@ -1,10 +1,12 @@
 using OnlineShop.Domain.Enums;
+using OnlineShop.Domain.Exceptions;
 using OnlineShop.Domain.Interfaces;
 
 namespace OnlineShop.Domain.Entities;
 
 public class Order
 {
+    public const decimal MaxOrderTotalLimit = 150_000m;
     private readonly List<OrderItem> _items = [];
 
     public Guid Id { get; init; }
@@ -27,12 +29,23 @@ public class Order
 
     public void AddItem(Product product, int quantity)
     {
-        EnsureOrderIsEditable();
+        // 1. Валідація аргументів
         ArgumentNullException.ThrowIfNull(product);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(quantity, nameof(quantity));
 
-        if (quantity <= 0)
-            throw new ArgumentOutOfRangeException(nameof(quantity), "Кількість товару повинна бути більшою за 0.");
+        // 2. Перевірка стану об'єкта (заборона зміни оплаченого або скасованого замовлення)
+        EnsureOrderIsEditable();
 
+        // 3. Бізнес-правило предметної області (додаткове завдання: DomainRuleViolationException)
+        decimal projectedTotal = TotalAmount + (product.Price * quantity);
+        if (projectedTotal > MaxOrderTotalLimit)
+        {
+            throw new DomainRuleViolationException(
+                "MAX_ORDER_LIMIT_EXCEEDED",
+                $"Загальна сума замовлення ({projectedTotal:F2} грн) перевищує максимально дозволений ліміт ({MaxOrderTotalLimit:F2} грн).");
+        }
+
+        // 4. Зміна стану лише після успішного проходження всіх перевірок
         var existingItem = _items.FirstOrDefault(i => i.Product.Id == product.Id);
         if (existingItem is not null)
         {
@@ -67,6 +80,7 @@ public class Order
         if (_items.Count == 0)
             throw new InvalidOperationException("Неможливо оплатити порожнє замовлення.");
 
+        // Якщо paymentMethod.Pay викине виняток, Status не зміниться на Paid
         paymentMethod.Pay(TotalAmount);
         Status = OrderStatus.Paid;
     }
@@ -81,8 +95,6 @@ public class Order
 
         Status = OrderStatus.Cancelled;
     }
-
-    // --- Нові методи для Лабораторної роботи №3 ---
 
     public string GetStatusDescription() => Status switch
     {
