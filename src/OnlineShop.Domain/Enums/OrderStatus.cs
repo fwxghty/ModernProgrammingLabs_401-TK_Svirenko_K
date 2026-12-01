@@ -2,7 +2,9 @@ namespace OnlineShop.Domain.Enums;
 
 public enum OrderStatus
 {
-    New = 0,
+    Created = 0,
     Paid = 1,
-    Cancelled = 2
+    Shipped = 2,
+    Delivered = 3,
+    Cancelled = 4
 }

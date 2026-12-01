@@ -7,20 +7,21 @@ public class Order
 {
     private readonly List<OrderItem> _items = [];
 
-    public Guid Id { get; }
-    public Customer Customer { get; }
+    public Guid Id { get; init; }
+    public required Customer Customer { get; init; }
     public OrderStatus Status { get; private set; }
-    public DateTime CreatedAt { get; }
+    public DateTime CreatedAt { get; init; }
     public IReadOnlyCollection<OrderItem> Items => _items.AsReadOnly();
     public decimal TotalAmount => _items.Sum(item => item.TotalPrice);
 
+    [System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public Order(Customer customer)
     {
         ArgumentNullException.ThrowIfNull(customer);
 
         Id = Guid.NewGuid();
         Customer = customer;
-        Status = OrderStatus.New;
+        Status = OrderStatus.Created;
         CreatedAt = DateTime.UtcNow;
     }
 
@@ -81,9 +82,35 @@ public class Order
         Status = OrderStatus.Cancelled;
     }
 
+    // --- Нові методи для Лабораторної роботи №3 ---
+
+    public string GetStatusDescription() => Status switch
+    {
+        OrderStatus.Created => "Замовлення створено та очікує на оплату",
+        OrderStatus.Paid => "Замовлення успішно оплачено",
+        OrderStatus.Shipped => "Замовлення передано в службу доставки",
+        OrderStatus.Delivered => "Замовлення доставлено отримувачу",
+        OrderStatus.Cancelled => "Замовлення скасовано",
+        _ => "Невідомий статус"
+    };
+
+    public string GetOrderCategory() => TotalAmount switch
+    {
+        < 500m => "Small",
+        <= 4999m => "Medium",
+        _ => "Large"
+    };
+
+    public string GetDeliveryOption() => this switch
+    {
+        { Status: OrderStatus.Paid, TotalAmount: >= 2000m } => "Free Delivery",
+        { Status: OrderStatus.Cancelled } => "Delivery Cancelled",
+        _ => "Standard Delivery"
+    };
+
     private void EnsureOrderIsEditable()
     {
-        if (Status != OrderStatus.New)
+        if (Status != OrderStatus.Created)
             throw new InvalidOperationException($"Зміна складу замовлення неможлива у статусі '{Status}'.");
     }
 }
